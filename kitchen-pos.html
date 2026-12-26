@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CMC Restaurant - Kitchen & POS Floor Plan</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=JetBrains+Mono:wght@400;600;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Cairo"', 'system-ui', 'sans-serif'],
+            serif: ['"Playfair Display"', 'serif'],
+            mono: ['"JetBrains Mono"', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    .floor-canvas {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      min-height: 540px;
+      background:
+        radial-gradient(circle at top, rgba(200, 155, 60, 0.12), transparent 55%),
+        linear-gradient(135deg, #f8fafc 0%, #eef2f6 100%);
+      border-radius: 1.25rem;
+      overflow: hidden;
+      border: 2px solid #cbd5e1;
+    }
+
+    .floor-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      opacity: 0.35;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .table-node {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      min-width: 78px;
+      padding: 8px 10px;
+      border-radius: 14px;
+      border: 2.5px solid #065f46;
+      background: #10b981;
+      color: #ffffff;
+      box-shadow: 0 10px 20px -8px rgba(16, 185, 129, 0.55);
+      cursor: pointer;
+      user-select: none;
+      transition: transform 0.15s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+      z-index: 10;
+    }
+
+    .table-node.round {
+      width: 84px;
+      height: 84px;
+      border-radius: 9999px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 4px;
+    }
+
+    .table-node.booth {
+      min-width: 106px;
+      border-radius: 12px;
+    }
+
+    .table-node.occupied {
+      background: #ef4444;
+      border-color: #7f1d1d;
+      box-shadow: 0 12px 24px -8px rgba(239, 68, 68, 0.65);
+      animation: pulseAlert 2s infinite;
+    }
+
+    .table-node.editing {
+      cursor: grab;
+      outline: 2px dashed #f59e0b;
+      outline-offset: 3px;
+    }
+
+    .table-node.editing:active {
+      cursor: grabbing;
+    }
+
+    @keyframes pulseAlert {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5); }
+      50% { box-shadow: 0 0 0 9px rgba(239, 68, 68, 0); }
+    }
+
+    /* Thermal Receipt Print Styles (80mm compact) */
+    @media print {
+      @page {
+        size: 80mm auto;
+        margin: 3mm;
+      }
+      body * {
+        visibility: hidden !important;
+      }
+      #receipt-print-area,
+      #receipt-print-area * {
+        visibility: visible !important;
+      }
+      #receipt-print-area {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 74mm !important;
+        max-width: 74mm !important;
+        margin: 0 !important;
+        padding: 2mm !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+
+  <!-- TOP BAR -->
+  <header class="bg-slate-900 border-b border-slate-800 sticky top-0 z-30 no-print">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-400">
+          <i class="fa-solid fa-cash-register text-lg"></i>
+        </div>
+        <div>
+          <h1 class="font-serif text-lg sm:text-xl font-bold text-white leading-tight">
+            CMC Restaurant — Kitchen & POS
+          </h1>
+          <div class="flex items-center gap-2 text-xs text-slate-400">
+            <span id="live-status-dot" class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>
+            <span id="live-status-text">Connecting to Firebase...</span>
+            <span>•</span>
+            <span id="live-clock" class="font-mono text-amber-300">--:--:--</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Chef de rang Input + Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 gap-2">
+          <i class="fa-solid fa-user-tie text-amber-400 text-sm"></i>
+          <input
+            type="text"
+            id="chef-name-input"
+            placeholder="Chef de rang name..."
+            class="bg-transparent text-sm text-white placeholder-slate-400 focus:outline-none w-36 sm:w-44"
+          />
+        </div>
+
+        <button onclick="toggleEditLayout()" id="edit-layout-btn" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition">
+          <i class="fa-solid fa-arrows-up-down-left-right text-amber-400"></i>
+          <span>Arrange Tables</span>
+        </button>
+
+        <button onclick="resetLayout()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold transition" title="Reset default 3D positions">
+          <i class="fa-solid fa-rotate-left"></i>
+        </button>
+
+        <label class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer flex items-center gap-1.5 transition">
+          <i class="fa-solid fa-image"></i>
+          <span>3D BG</span>
+          <input type="file" id="bg-upload-input" accept="image/*" class="hidden" />
+        </label>
+
+        <button onclick="toggleBgVisibility()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold transition" title="Toggle 3D Background">
+          <i class="fa-regular fa-eye"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT -->
+  <main class="max-w-7xl mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 no-print">
+
+    <!-- FLOOR PLAN (8 COLS) -->
+    <section class="lg:col-span-8 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl px-4 py-2.5">
+        <div class="flex items-center gap-4 text-xs font-bold">
+          <span class="flex items-center gap-1.5 text-emerald-400">
+            <span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span> Free / Empty
+          </span>
+          <span class="flex items-center gap-1.5 text-red-400">
+            <span class="w-3 h-3 rounded-full bg-red-500 inline-block"></span> Reserved / Active Order
+          </span>
+        </div>
+        <div class="text-xs text-slate-400">
+          Active Tables: <strong id="active-tables-count" class="text-red-400">0</strong>
+        </div>
+      </div>
+
+      <div id="floor-canvas" class="floor-canvas">
+        <img id="floor-bg-img" class="floor-bg-img" alt="3D Restaurant Floor Plan" />
+        <!-- Tables injected via JS -->
+      </div>
+    </section>
+
+    <!-- LIVE ORDERS QUEUE (4 COLS) -->
+    <aside class="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col max-h-[680px]">
+      <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-800">
+        <h2 class="font-bold text-base flex items-center gap-2">
+          <i class="fa-solid fa-bell-concierge text-amber-400"></i>
+          Live Orders Feed
+        </h2>
+        <span id="orders-feed-badge" class="px-2.5 py-0.5 rounded-full bg-red-500/20 text-red-300 text-xs font-bold">0</span>
+      </div>
+
+      <div id="orders-feed-list" class="space-y-3 overflow-y-auto pr-1 flex-1">
+        <p class="text-sm text-slate-500 text-center py-10">Waiting for incoming orders...</p>
+      </div>
+    </aside>
+  </main>
+
+  <!-- TABLE ORDER MODAL -->
+  <div id="table-modal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl">
+      <div class="px-5 py-4 bg-slate-800 flex items-center justify-between border-b border-slate-700">
+        <div>
+          <h3 id="modal-table-title" class="text-lg font-extrabold text-white">Table #1</h3>
+          <p id="modal-table-status" class="text-xs font-semibold text-emerald-400">Free</p>
+        </div>
+        <button onclick="closeTableModal()" class="w-9 h-9 rounded-xl bg-slate-700 hover:bg-slate-600 flex items-center justify-center">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div id="modal-order-body" class="p-5 space-y-4 max-h-[65vh] overflow-y-auto">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <!-- THERMAL RECEIPT PRINT AREA (80mm COMPACT) -->
+  <div id="receipt-print-area" class="hidden print:block font-mono text-[11px] leading-snug text-black bg-white p-2">
+    <div style="text-align:center; border-bottom:1px dashed #000; padding-bottom:6px; margin-bottom:6px;">
+      <div style="font-size:15px; font-weight:800; letter-spacing:0.5px;">CMC RESTAURANT</div>
+      <div style="font-size:10px;">Restaurant Pédagogique • Casa</div>
+      <div id="receipt-datetime" style="font-size:10px; margin-top:3px;"></div>
+    </div>
+
+    <div style="font-size:11px; margin-bottom:6px;">
+      <div><strong>Table:</strong> <span id="receipt-table">-</span></div>
+      <div><strong>Chef de rang:</strong> <span id="receipt-chef">-</span></div>
+      <div><strong>Order ID:</strong> <span id="receipt-order-id">-</span></div>
+    </div>
+
+    <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:6px 0; margin-bottom:6px;">
+      <div id="receipt-items"></div>
+    </div>
+
+    <div style="display:flex; justify-content:space-between; font-size:13px; font-weight:800; margin-bottom:10px;">
+      <span>TOTAL</span>
+      <span id="receipt-total">0 MAD</span>
+    </div>
+
+    <div style="text-align:center; font-size:11px; font-weight:700; border-top:1px dashed #000; padding-top:6px;">
+      Merci beaucoup !
+    </div>
+  </div>
+
+  <!-- FIREBASE REALTIME LISTENER -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      getFirestore, collection, query, orderBy, onSnapshot, doc, updateDoc
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyC9E4_5gDt3ijEUf0ElwFfQ8gCnocfjoAs",
+      authDomain: "cmc-restaurant-casa.firebaseapp.com",
+      projectId: "cmc-restaurant-casa",
+      storageBucket: "cmc-restaurant-casa.firebasestorage.app",
+      messagingSenderId: "130752010110",
+      appId: "1:130752010110:web:e17e1bb7c01cbf3086c52f",
+      measurementId: "G-28ZJRF3MBM"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    const statusDot = document.getElementById("live-status-dot");
+    const statusText = document.getElementById("live-status-text");
+
+    const ordersQuery = query(collection(db, "orders"), orderBy("createdAt", "desc"));
+
+    onSnapshot(ordersQuery, (snapshot) => {
+      statusDot.className = "w-2 h-2 rounded-full bg-emerald-400 inline-block";
+      statusText.textContent = "Live Firebase Sync";
+
+      const orders = [];
+      snapshot.forEach((d) => {
+        orders.push({ id: d.id, ...d.data() });
+      });
+
+      window.setLiveOrders(orders);
+    }, (err) => {
+      console.error("Firestore error:", err);
+      statusDot.className = "w-2 h-2 rounded-full bg-red-500 inline-block";
+      statusText.textContent = "Firebase error (check rules)";
+    });
+
+    window.updateOrderStatus = async function(orderId, newStatus) {
+      try {
+        await updateDoc(doc(db, "orders", orderId), { status: newStatus });
+      } catch (e) {
+        console.error("Update error:", e);
+        alert("Could not update order status.");
+      }
+    };
+  </script>
+
+  <!-- FLOOR PLAN, DRAG/DROP & RECEIPT LOGIC -->
+  <script>
+    // Optional: put your 3D image URL here or upload it from the UI
+    const DEFAULT_3D_IMAGE_URL = "";
+
+    // Table positions inspired by your 3D floor plan (% coordinates)
+    const DEFAULT_TABLES = [
+      // Center rectangular tables (2 columns)
+      { id: 1, label: "1", type: "rect", x: 40, y: 31 },
+      { id: 2, label: "2", type: "rect", x: 54, y: 31 },
+      { id: 3, label: "3", type: "rect", x: 39, y: 42 },
+      { id: 4, label: "4", type: "rect", x: 54, y: 42 },
+      { id: 5, label: "5", type: "rect", x: 38, y: 54 },
+      // Center round tables
+      { id: 6, label: "6", type: "round", x: 55, y: 54 },
+      { id: 7, label: "7", type: "round", x: 34, y: 68 },
+      { id: 8, label: "8", type: "round", x: 56, y: 68 },
+      // Right booth tables
+      { id: 9, label: "11", type: "booth", x: 74, y: 35 },
+      { id: 10, label: "12", type: "booth", x: 75, y: 50 },
+      { id: 11, label: "13", type: "booth", x: 76, y: 65 },
+      
+    ];
+
+    const STORAGE_LAYOUT_KEY = "cmc_pos_table_layout_v1";
+    const STORAGE_CHEF_KEY = "cmc_pos_chef_name_v1";
+    const STORAGE_BG_KEY = "cmc_pos_3d_bg_v1";
+
+    let tablesLayout = loadLayout();
+    let liveOrders = [];
+    let isEditingLayout = false;
+    let draggedTableId = null;
+    let selectedTableId = null;
+
+    function loadLayout() {
+      try {
+        const saved = localStorage.getItem(STORAGE_LAYOUT_KEY);
+        return saved ? JSON.parse(saved) : structuredClone(DEFAULT_TABLES);
+      } catch {
+        return structuredClone(DEFAULT_TABLES);
+      }
+    }
+
+    function saveLayout() {
+      localStorage.setItem(STORAGE_LAYOUT_KEY, JSON.stringify(tablesLayout));
+    }
+
+    function toggleEditLayout() {
+      isEditingLayout = !isEditingLayout;
+      const btn = document.getElementById("edit-layout-btn");
+      btn.classList.toggle("ring-2", isEditingLayout);
+      btn.classList.toggle("ring-amber-400", isEditingLayout);
+      renderTables();
+    }
+
+    function resetLayout() {
+      tablesLayout = structuredClone(DEFAULT_TABLES);
+      saveLayout();
+      renderTables();
+    }
+
+    function toggleBgVisibility() {
+      const img = document.getElementById("floor-bg-img");
+      img.classList.toggle("hidden");
+    }
+
+    // Live Clock
+    function updateClock() {
+      const now = new Date();
+      document.getElementById("live-clock").textContent = now.toLocaleString("en-GB", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit"
+      });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    // Chef de rang persistence
+    const chefInput = document.getElementById("chef-name-input");
+    chefInput.value = localStorage.getItem(STORAGE_CHEF_KEY) || "";
+    chefInput.addEventListener("input", () => {
+      localStorage.setItem(STORAGE_CHEF_KEY, chefInput.value.trim());
+    });
+
+    // 3D Background upload
+    const bgImg = document.getElementById("floor-bg-img");
+    const savedBg = localStorage.getItem(STORAGE_BG_KEY) || DEFAULT_3D_IMAGE_URL;
+    if (savedBg) {
+      bgImg.src = savedBg;
+    } else {
+      bgImg.classList.add("hidden");
+    }
+
+    document.getElementById("bg-upload-input").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        bgImg.src = reader.result;
+        bgImg.classList.remove("hidden");
+        try { localStorage.setItem(STORAGE_BG_KEY, reader.result); } catch {}
+      };
+      reader.readAsDataURL(file);
+    });
+
+    // Active order per table (pending or preparing)
+    function getActiveOrderForTable(tableNum) {
+      return liveOrders.find(
+        (o) => Number(o.tableNumber) === Number(tableNum) && o.status !== "served" && o.status !== "closed"
+      ) || null;
+    }
+
+    window.setLiveOrders = function(orders) {
+      liveOrders = orders;
+      renderTables();
+      renderOrdersFeed();
+      if (selectedTableId !== null) {
+        openTableModal(selectedTableId);
+      }
+    };
+
+    function renderTables() {
+      const canvas = document.getElementById("floor-canvas");
+      const existingNodes = canvas.querySelectorAll(".table-node");
+      existingNodes.forEach((n) => n.remove());
+
+      let activeCount = 0;
+
+      tablesLayout.forEach((t) => {
+        const order = getActiveOrderForTable(t.id);
+        const isOccupied = Boolean(order);
+        if (isOccupied) activeCount++;
+
+        const node = document.createElement("div");
+        node.className = `table-node ${t.type} ${isOccupied ? "occupied" : ""} ${isEditingLayout ? "editing" : ""}`;
+        node.style.left = `${t.x}%`;
+        node.style.top = `${t.y}%`;
+
+        node.innerHTML = `
+          <div class="text-[10px] font-extrabold uppercase tracking-wider opacity-90">${t.label}</div>
+          <div class="text-xs font-extrabold">${isOccupied ? `Table #${order.tableNumber}` : "Free"}</div>
+          <div class="text-[10px] font-mono opacity-95">${isOccupied ? `${order.totalPrice || 0} MAD` : "—"}</div>
+        `;
+
+        node.addEventListener("pointerdown", (e) => {
+          if (!isEditingLayout) return;
+          draggedTableId = t.id;
+          node.setPointerCapture(e.pointerId);
+        });
+
+        node.addEventListener("pointermove", (e) => {
+          if (!isEditingLayout || draggedTableId !== t.id) return;
+          const rect = canvas.getBoundingClientRect();
+          const x = Math.max(6, Math.min(94, ((e.clientX - rect.left) / rect.width) * 100));
+          const y = Math.max(8, Math.min(92, ((e.clientY - rect.top) / rect.height) * 100));
+          t.x = Number(x.toFixed(1));
+          t.y = Number(y.toFixed(1));
+          node.style.left = `${t.x}%`;
+          node.style.top = `${t.y}%`;
+        });
+
+        node.addEventListener("pointerup", () => {
+          if (draggedTableId === t.id) {
+            draggedTableId = null;
+            saveLayout();
+          }
+        });
+
+        node.addEventListener("click", () => {
+          if (isEditingLayout) return;
+          openTableModal(t.id);
+        });
+
+        canvas.appendChild(node);
+      });
+
+      document.getElementById("active-tables-count").textContent = activeCount;
+    }
+
+    function renderOrdersFeed() {
+      const list = document.getElementById("orders-feed-list");
+      const activeOrders = liveOrders.filter((o) => o.status !== "served" && o.status !== "closed");
+      document.getElementById("orders-feed-badge").textContent = activeOrders.length;
+
+      if (activeOrders.length === 0) {
+        list.innerHTML = `<p class="text-sm text-slate-500 text-center py-10">No active orders right now.</p>`;
+        return;
+      }
+
+      list.innerHTML = activeOrders.map((order) => `
+        <div onclick="openTableModal(${Number(order.tableNumber)})" class="cursor-pointer bg-slate-800/80 hover:bg-slate-800 border border-red-500/40 rounded-xl p-3 transition">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-extrabold text-sm text-red-300">Table #${order.tableNumber}</span>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold uppercase">${order.status || "pending"}</span>
+          </div>
+          <div class="text-xs text-slate-300 space-y-0.5 mb-2">
+            ${(order.items || []).map((it) => `<div>• ${it.quantity}× ${it.name}</div>`).join("")}
+          </div>
+          <div class="flex items-center justify-between text-xs font-bold border-t border-slate-700 pt-1.5">
+            <span class="text-slate-400">Total</span>
+            <span class="text-amber-400">${order.totalPrice || 0} MAD</span>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function openTableModal(tableId) {
+      selectedTableId = tableId;
+      const modal = document.getElementById("table-modal");
+      const title = document.getElementById("modal-table-title");
+      const statusEl = document.getElementById("modal-table-status");
+      const body = document.getElementById("modal-order-body");
+
+      const tableDef = tablesLayout.find((t) => t.id === tableId);
+      const order = getActiveOrderForTable(tableId);
+
+      title.textContent = `${tableDef ? tableDef.label : ""} — Table #${tableId}`;
+
+      if (!order) {
+        statusEl.textContent = "Free / No Active Order";
+        statusEl.className = "text-xs font-semibold text-emerald-400";
+        body.innerHTML = `
+          <div class="text-center py-8 text-slate-400">
+            <i class="fa-solid fa-chair text-3xl mb-2 text-emerald-400/70"></i>
+            <p class="text-sm">This table is currently empty.</p>
+          </div>
+        `;
+      } else {
+        statusEl.textContent = `Reserved • Status: ${order.status || "pending"}`;
+        statusEl.className = "text-xs font-semibold text-red-400";
+
+        const itemsHtml = (order.items || []).map((it) => `
+          <div class="flex justify-between text-sm py-1.5 border-b border-slate-800">
+            <span><strong>${it.quantity}×</strong> ${it.name}</span>
+            <span class="font-mono text-amber-400">${it.subtotal ?? (it.price * it.quantity)} MAD</span>
+          </div>
+        `).join("");
+
+        body.innerHTML = `
+          <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+            ${itemsHtml}
+            <div class="flex justify-between font-extrabold text-base pt-2.5">
+              <span>Total</span>
+              <span class="text-amber-400">${order.totalPrice || 0} MAD</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <button onclick="window.updateOrderStatus('${order.id}', 'preparing')" class="py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs">
+              <i class="fa-solid fa-fire-burner me-1"></i> Preparing
+            </button>
+            <button onclick="printBonDeCommande('${order.id}')" class="py-2.5 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs">
+              <i class="fa-solid fa-print me-1"></i> Print Bon de Commande
+            </button>
+          </div>
+
+          <button onclick="window.updateOrderStatus('${order.id}', 'served')" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm">
+            <i class="fa-solid fa-check me-1"></i> Mark Served & Free Table
+          </button>
+        `;
+      }
+
+      modal.classList.remove("hidden");
+    }
+
+    function closeTableModal() {
+      selectedTableId = null;
+      document.getElementById("table-modal").classList.add("hidden");
+    }
+
+    function printBonDeCommande(orderId) {
+      const order = liveOrders.find((o) => o.id === orderId);
+      if (!order) return;
+
+      const chefName = (document.getElementById("chef-name-input").value || "").trim() || "Chef de rang";
+      const nowStr = new Date().toLocaleString("fr-FR", {
+        day: "2-digit", month: "2-digit", year: "numeric",
+        hour: "2-digit", minute: "2-digit", second: "2-digit"
+      });
+
+      document.getElementById("receipt-datetime").textContent = nowStr;
+      document.getElementById("receipt-table").textContent = `#${order.tableNumber}`;
+      document.getElementById("receipt-chef").textContent = chefName;
+      document.getElementById("receipt-order-id").textContent = order.id.slice(0, 8);
+
+      document.getElementById("receipt-items").innerHTML = (order.items || []).map((it) => `
+        <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
+          <span>${it.quantity}x ${it.name}</span>
+          <span>${it.subtotal ?? (it.price * it.quantity)} MAD</span>
+        </div>
+      `).join("");
+
+      document.getElementById("receipt-total").textContent = `${order.totalPrice || 0} MAD`;
+
+      window.print();
+    }
+
+    // Initial render
+    renderTables();
+  </script>
+</body>
+</html>
